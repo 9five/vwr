@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Waiting Room</title>
+</head>
+<body>
+  <h1>Waiting Room</h1>
+
+  <ul id="messages"></ul>
+
+  <script>
+    const socket = new WebSocket("ws://localhost:8080/wr");
+
+    socket.onopen = function () {
+      console.log("Connected to WebSocket server");
+    };
+
+    socket.onmessage = (event) => {
+        const msg = event.data;
+        const li = document.createElement("li");
+        li.textContent = "Received: " + msg;
+        document.getElementById("messages").appendChild(li);
+    }
+
+    socket.onclose = () => {
+      console.log("WebSocket connection closed");
+    }
+
+    function getCookie(name) {
+      const value = `; ${document.cookie}`;
+      const parts = value.split(`; ${name}=`);
+      if (parts.length === 2) return parts.pop().split(';').shift();
+      return null;
+    }
+
+    function askForAccess() {
+      const id = getCookie("id");
+      if (id && socket.readyState === WebSocket.OPEN) {
+        socket.send(id);
+
+        const li = document.createElement("li");
+        li.textContent = "Sent (every minute): " + id;
+        document.getElementById("messages").appendChild(li);
+    }
+
+    setTimeout(askForAccess, 1000);
+    setInterval(askForAccess, 60000);
+  </script>
+</body>
+</html>

@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"fmt"
+	"io"
 	"net/http"
 	"waitingRoom/internal/domain/usecase"
 
@@ -19,20 +21,64 @@ func NewQueueHandler(router *gin.RouterGroup, ug websocket.Upgrader, queueUsecas
 		queueUsecase,
 	}
 
-	router.GET("/", handler.ClientEntry)
-	router.GET("/waitingroom", handler.WaitingRoom)
+	router.Any("/*path", handler.ClientEntry)
+	router.GET("/wr", handler.WaitingRoom)
+}
+
+func (h *QueueHandler) reverseProxy(ctx *gin.Context) error {
+	req, err := http.NewRequest(ctx.Request.Method, fmt.Sprintf("%s%s", ctx.Request.Host, ctx.Request.URL.Path), ctx.Request.Body)
+	if err != nil {
+		return err
+	}
+
+	req.Header = ctx.Request.Header
+	req.URL.RawQuery = ctx.Request.URL.Query().Encode()
+
+	var c *http.Client
+	resp, err := c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	for k, values := range resp.Header {
+		for _, v := range values {
+			ctx.Header(k, v)
+		}
+	}
+	ctx.Status(resp.StatusCode)
+
+	bodyBytes, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+
+	_, err = ctx.Writer.Write(bodyBytes)
+	if err != nil {
+		ctx.JSON(http.StatusBadRequest, err.Error())
+		return err
+	}
+
+	return nil
 }
 
 func (h *QueueHandler) ClientEntry(ctx *gin.Context) {
-	if err := h.QueueUsecase.ClientEntry(ctx, &ClientInfoBody{
+	clientId, err := h.QueueUsecase.ClientEntry(ctx, &ClientInfoBody{
 		Vdomain: ctx.Request.Host,
 		Vpath:   ctx.Request.URL.Path,
-	}); err != nil {
+	})
+	if err != nil {
 		ctx.JSON(http.StatusBadRequest, err.Error())
 		return
 	}
 
-	ctx.JSON(http.StatusOK, "success")
+	if len(clientId) == 0 {
+		if err := h.reverseProxy(ctx); err != nil {
+			ctx.JSON(http.StatusBadRequest, err.Error())
+		}
+		return
+	}
+
+	ctx.File("./static/index.html")
 }
 
 func (h *QueueHandler) WaitingRoom(ctx *gin.Context) {
@@ -57,6 +103,21 @@ func (h *QueueHandler) WaitingRoom(ctx *gin.Context) {
 		})
 		if err != nil {
 			ctx.JSON(http.StatusBadRequest, err.Error())
+			return
+		}
+
+		if p == -1 {
+			clientInfo, err := h.QueueUsecase.ClientInfo(ctx, string(msg))
+			if err != nil {
+				ctx.JSON(http.StatusBadRequest, err.Error())
+				return
+			}
+
+			ctx.Request.Host = clientInfo.Domain
+			ctx.Request.URL.Path = clientInfo.Path
+			if err := h.reverseProxy(ctx); err != nil {
+				ctx.JSON(http.StatusBadRequest, err.Error())
+			}
 			return
 		}
 
